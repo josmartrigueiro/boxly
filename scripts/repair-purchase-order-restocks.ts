@@ -253,6 +253,48 @@ async function main() {
 
 	const missing = items.filter((_, index) => !usedItems.has(index));
 
+	// Item que já tem produto cadastrado com o mesmo nome (ex.: criado por um
+	// pedido posterior) vira reposição nele, em vez de produto duplicado.
+	const allProducts = await db.query.products.findMany();
+	const fixedIds = new Set(fixes.map((fix) => fix.product.id));
+	type Restock = {
+		product: (typeof allProducts)[number];
+		quantity: number;
+		value: number;
+	};
+	const restockTargets = new Map<string, Restock>();
+	const restockFor = new Map<WrongRestock, Restock>();
+	for (const fix of fixes) {
+		for (const entry of fix.wrong) {
+			const target = allProducts.find(
+				(product) =>
+					!fixedIds.has(product.id) &&
+					similarity(entry.item.name, product.name) >= MIN_SIMILARITY,
+			);
+			if (!target) continue;
+			const restock = restockTargets.get(target.id) ?? {
+				product: target,
+				quantity: 0,
+				value: 0,
+			};
+			restock.quantity += entry.movement.quantity;
+			restock.value += entry.movement.quantity * entry.newProductCost;
+			restockTargets.set(target.id, restock);
+			restockFor.set(entry, restock);
+		}
+	}
+	const restockResult = (restock: Restock) => {
+		const quantityNow = restock.product.quantity;
+		const costNow = Number(restock.product.unitCost);
+		const priceNow = Number(restock.product.salePrice);
+		const quantity = quantityNow + restock.quantity;
+		const cost = (quantityNow * costNow + restock.value) / quantity;
+		// Mantém a margem atual do produto, como a importação faz.
+		const price =
+			costNow > 0 ? Math.round(((cost * priceNow) / costNow) * 100) / 100 : priceNow;
+		return { quantity, cost, price };
+	};
+
 	console.log(`Reposições corretas (${legit.length}):`);
 	for (const { product } of legit) {
 		console.log(`  ✓ ${product.sku} ${product.name}`);
@@ -266,8 +308,26 @@ async function main() {
 				`      volta para: qtd ${product.quantity} → ${fix.quantityBefore}, custo ${money(Number(product.unitCost))} → ${money(fix.costBefore)}, preço ${money(Number(product.salePrice))} → ${money(fix.priceBefore)}`,
 		);
 		for (const entry of fix.wrong) {
+			const restock = restockFor.get(entry);
+			if (restock) {
+				console.log(
+					`      soma em ${restock.product.sku} ${restock.product.name}: +${entry.movement.quantity} un. a ${money(entry.newProductCost)}`,
+				);
+				continue;
+			}
 			console.log(
 				`      novo produto: "${entry.item.name}" · ${entry.movement.quantity} un. · custo ${money(entry.newProductCost)} · preço ${money(entry.newProductPrice)} · ${tangerinasFor(entry.newProductPrice)} tangerina(s)`,
+			);
+		}
+	}
+
+	if (restockTargets.size > 0) {
+		console.log(`\nProdutos já cadastrados que recebem itens (${restockTargets.size}):`);
+		for (const restock of restockTargets.values()) {
+			const { product } = restock;
+			const result = restockResult(restock);
+			console.log(
+				`  + ${product.sku} ${product.name}: qtd ${product.quantity} → ${result.quantity}, custo ${money(Number(product.unitCost))} → ${money(result.cost)}, preço ${money(Number(product.salePrice))} → ${money(result.price)} · ${tangerinasFor(result.price)} tangerina(s)`,
 			);
 		}
 	}
@@ -283,16 +343,24 @@ async function main() {
 		for (const item of missing) console.log(`  ? ${item.name}`);
 	}
 
+	// Preço depois do reparo: produtos que também tiveram reposição errada
+	// desfeita voltam ao preço anterior.
+	const priceAfter = new Map(
+		fixes.map((fix) => [fix.product.id, fix.priceBefore]),
+	);
 	const tangerinaUpdates = [
 		...created.map((product) => product),
 		...legit.map(({ product }) => product),
-	].map((product) => ({
-		id: product.id,
-		label: `${product.sku} ${product.name}`,
-		price: Number(product.salePrice),
-		from: product.tangerinas,
-		to: tangerinasFor(Number(product.salePrice)),
-	}));
+	].map((product) => {
+		const price = priceAfter.get(product.id) ?? Number(product.salePrice);
+		return {
+			id: product.id,
+			label: `${product.sku} ${product.name}`,
+			price,
+			from: product.tangerinas,
+			to: tangerinasFor(price),
+		};
+	});
 	console.log(`\nTangerinas dos produtos do pedido:`);
 	for (const update of tangerinaUpdates) {
 		console.log(
@@ -350,6 +418,7 @@ async function main() {
 		);
 
 		for (const entry of fix.wrong) {
+			if (restockFor.has(entry)) continue;
 			const category = entry.item.category ?? fix.product.category;
 			const productId = crypto.randomUUID();
 			statements.push(
@@ -373,6 +442,37 @@ async function main() {
 					quantity: entry.movement.quantity,
 					date: today,
 					reason: "Estoque inicial",
+				}),
+			);
+		}
+	}
+	for (const restock of restockTargets.values()) {
+		const result = restockResult(restock);
+		statements.push(
+			db
+				.update(products)
+				.set({
+					quantity: result.quantity,
+					unitCost: result.cost.toFixed(6),
+					salePrice: result.price.toFixed(2),
+					tangerinas: tangerinasFor(result.price),
+				})
+				.where(eq(products.id, restock.product.id)),
+		);
+	}
+	for (const fix of fixes) {
+		for (const entry of fix.wrong) {
+			const restock = restockFor.get(entry);
+			if (!restock) continue;
+			statements.push(
+				db.insert(stockMovements).values({
+					productId: restock.product.id,
+					type: "entrada",
+					quantity: entry.movement.quantity,
+					unitCost: entry.newProductCost.toFixed(6),
+					purchaseOrderId: order.id,
+					date: order.orderDate,
+					reason: RESTOCK_REASON,
 				}),
 			);
 		}
