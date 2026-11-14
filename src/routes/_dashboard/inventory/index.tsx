@@ -22,7 +22,14 @@ const inventorySearchSchema = z.object({
 	page: z.coerce.number().int().min(1).catch(1).default(1),
 	pageSize: z.coerce.number().int().min(1).max(999).catch(100).default(100),
 	sort: z
-		.enum(["createdAt", "name", "supplier", "quantity", "unitCost"])
+		.enum([
+			"createdAt",
+			"name",
+			"supplier",
+			"quantity",
+			"unitCost",
+			"tangerinas",
+		])
 		.catch("createdAt")
 		.default("createdAt"),
 	dir: z.enum(["asc", "desc"]).catch("desc").default("desc"),

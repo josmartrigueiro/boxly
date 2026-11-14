@@ -34,6 +34,7 @@ const inventorySortValues = [
 	"supplier",
 	"quantity",
 	"unitCost",
+	"tangerinas",
 ] as const;
 
 export const inventorySearchInputSchema = z.object({
@@ -229,6 +230,11 @@ export const listInventory = createServerFn({ method: "GET" })
 					case "unitCost":
 						return [
 							orderDirection(products.unitCost),
+							desc(products.id),
+						] as const;
+					case "tangerinas":
+						return [
+							orderDirection(products.tangerinas),
 							desc(products.id),
 						] as const;
 					default:

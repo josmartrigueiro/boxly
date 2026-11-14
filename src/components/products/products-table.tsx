@@ -49,7 +49,13 @@ import { useTiktokCommission } from "@/hooks/use-tiktok-commission";
 import { getMargin, type listInventory } from "@/lib/products";
 import { cn } from "@/lib/utils";
 
-type SortColumn = "createdAt" | "name" | "supplier" | "quantity" | "unitCost";
+type SortColumn =
+	| "createdAt"
+	| "name"
+	| "supplier"
+	| "quantity"
+	| "unitCost"
+	| "tangerinas";
 type ProductColumnKey =
 	| "name"
 	| "order"
@@ -283,13 +289,21 @@ export function ProductsTable({
 	}: {
 		column: SortColumn;
 		children: React.ReactNode;
-		align?: "start" | "end";
+		align?: "start" | "center" | "end";
 	}) {
 		const isActive = sort === column;
 		const Icon = isActive ? (dir === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
 
 		return (
-			<TableHead className={align === "end" ? "text-end" : undefined}>
+			<TableHead
+				className={
+					align === "end"
+						? "text-end"
+						: align === "center"
+							? "text-center"
+							: undefined
+				}
+			>
 				<button
 					type="button"
 					onClick={() => handleSort(column)}
@@ -550,9 +564,9 @@ export function ProductsTable({
 										</SortableHead>
 									) : null}
 									{isColumnVisible("tangerinas") ? (
-										<TableHead className="text-center tracking-wide">
+										<SortableHead column="tangerinas" align="center">
 											Tangerinas
-										</TableHead>
+										</SortableHead>
 									) : null}
 									{isColumnVisible("unitCost") ? (
 										<SortableHead column="unitCost" align="end">
