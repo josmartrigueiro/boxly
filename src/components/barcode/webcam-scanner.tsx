@@ -13,14 +13,17 @@ const SCAN_INTERVAL_MS = 120;
 const SAME_CODE_COOLDOWN_MS = 1200;
 
 const FORMATS = [
-	"code_128",
-	"code_39",
-	"ean_13",
-	"ean_8",
-	"upc_a",
-	"upc_e",
-	"qr_code",
+	"Code128",
+	"Code39",
+	"EAN-13",
+	"EAN-8",
+	"UPC-A",
+	"UPC-E",
+	"QRCode",
 ] as const;
+
+/** Aiming guide drawn over the video (fraction of the frame). */
+const GUIDE = { width: 0.5, height: 0.4 };
 
 export type ScanFeedback = { kind: "success" | "error"; message: string };
 
@@ -35,14 +38,17 @@ type WebcamScannerProps = {
 	className?: string;
 };
 
-type DetectorLike = {
-	detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>>;
-};
+type FrameReader = (video: HTMLVideoElement) => Promise<string | null>;
 
-async function createDetector(): Promise<DetectorLike> {
-	const [{ BarcodeDetector, prepareZXingModule }, { default: wasmUrl }] =
+/**
+ * Reads one video frame per call at the camera's full resolution, in the
+ * decoder's most thorough mode and without shrinking the image first, so
+ * small codes keep every pixel they have.
+ */
+async function createFrameReader(): Promise<FrameReader> {
+	const [{ readBarcodes, prepareZXingModule }, { default: wasmUrl }] =
 		await Promise.all([
-			import("barcode-detector/ponyfill"),
+			import("zxing-wasm/reader"),
 			import("zxing-wasm/reader/zxing_reader.wasm?url"),
 		]);
 	// Serve the decoder from our own build instead of the default CDN.
@@ -52,8 +58,34 @@ async function createDetector(): Promise<DetectorLike> {
 				path.endsWith(".wasm") ? wasmUrl : prefix + path,
 		},
 	});
-	return new BarcodeDetector({ formats: [...FORMATS] });
+
+	const canvas = document.createElement("canvas");
+	const context = canvas.getContext("2d", { willReadFrequently: true });
+	if (!context) throw new Error("Não foi possível preparar o leitor.");
+
+	return async (video) => {
+		const videoWidth = video.videoWidth;
+		const videoHeight = video.videoHeight;
+		if (!videoWidth || !videoHeight) return null;
+
+		canvas.width = videoWidth;
+		canvas.height = videoHeight;
+		context.drawImage(video, 0, 0, videoWidth, videoHeight);
+
+		const results = await readBarcodes(
+			context.getImageData(0, 0, videoWidth, videoHeight),
+			{
+				formats: [...FORMATS],
+				tryHarder: true,
+				tryDownscale: false,
+				maxNumberOfSymbols: 1,
+			},
+		);
+		return results.find((result) => result.isValid)?.text ?? null;
+	};
 }
+
+type ZoomRange = { min: number; max: number; step: number };
 
 let audioContext: AudioContext | null = null;
 
@@ -132,6 +164,9 @@ export function WebcamScanner({
 		(ScanFeedback & { nonce: number }) | null
 	>(null);
 	const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+	const trackRef = useRef<MediaStreamTrack | null>(null);
+	const [zoomRange, setZoomRange] = useState<ZoomRange | null>(null);
+	const [zoom, setZoom] = useState(1);
 	const [deviceId, setDeviceId] = useState<string>(() =>
 		typeof window === "undefined"
 			? ""
@@ -153,19 +188,51 @@ export function WebcamScanner({
 						"Este navegador não permite acessar a câmera (é preciso abrir o Boxly em https ou localhost).",
 					);
 				}
-				const [detector, mediaStream] = await Promise.all([
-					createDetector(),
+				const [readFrame, mediaStream] = await Promise.all([
+					createFrameReader(),
 					navigator.mediaDevices.getUserMedia({
 						audio: false,
 						video: {
 							...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-							width: { ideal: 1280 },
-							height: { ideal: 720 },
+							// Highest resolution the camera gives: more pixels per bar.
+							width: { ideal: 1920 },
+							height: { ideal: 1080 },
 						},
 					}),
 				]);
 				stream = mediaStream;
 				if (cancelled) return;
+
+				// Use autofocus and optical/digital zoom when the camera has them
+				// (most notebook webcams are fixed-focus and expose neither).
+				const [track] = mediaStream.getVideoTracks();
+				trackRef.current = track ?? null;
+				const capabilities = (track?.getCapabilities?.() ?? {}) as {
+					focusMode?: string[];
+					zoom?: { min: number; max: number; step?: number };
+				};
+				if (capabilities.focusMode?.includes("continuous")) {
+					track
+						?.applyConstraints({
+							advanced: [
+								{ focusMode: "continuous" } as MediaTrackConstraintSet,
+							],
+						})
+						.catch(() => {});
+				}
+				if (
+					capabilities.zoom &&
+					capabilities.zoom.max > capabilities.zoom.min
+				) {
+					setZoomRange({
+						min: capabilities.zoom.min,
+						max: capabilities.zoom.max,
+						step: capabilities.zoom.step || 0.1,
+					});
+					setZoom(capabilities.zoom.min);
+				} else {
+					setZoomRange(null);
+				}
 
 				const video = videoRef.current;
 				if (!video) return;
@@ -181,9 +248,8 @@ export function WebcamScanner({
 					if (cancelled) return;
 					if (video.readyState >= 2) {
 						try {
-							const results = await detector.detect(video);
+							const code = (await readFrame(video))?.trim();
 							const now = performance.now();
-							const code = results[0]?.rawValue?.trim();
 							if (code) {
 								const isRepeat =
 									code === lastCode && now - lastSeenAt < SAME_CODE_COOLDOWN_MS;
@@ -266,10 +332,17 @@ export function WebcamScanner({
 				) : null}
 
 				{status === "running" ? (
+					// Aiming guide: the reader scans the whole frame, this just helps aim.
 					<div
 						aria-hidden
-						className="pointer-events-none absolute inset-x-[12%] top-1/2 h-px -translate-y-1/2 bg-red-500/70 shadow-[0_0_8px_rgb(239_68_68)]"
-					/>
+						className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-md border-2 border-white/80 shadow-[0_0_0_9999px_rgb(0_0_0_/_0.25)]"
+						style={{
+							width: `${GUIDE.width * 100}%`,
+							height: `${GUIDE.height * 100}%`,
+						}}
+					>
+						<div className="absolute inset-x-2 top-1/2 h-px -translate-y-1/2 bg-red-500/80 shadow-[0_0_8px_rgb(239_68_68)]" />
+					</div>
 				) : null}
 
 				{feedback ? (
@@ -295,10 +368,38 @@ export function WebcamScanner({
 			</div>
 
 			<div className="flex items-center justify-between gap-2 px-3 py-2">
-				<p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-					<ScanBarcode className="size-3.5 shrink-0" />
-					{hint}
-				</p>
+				<div className="min-w-0 space-y-0.5">
+					<p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+						<ScanBarcode className="size-3.5 shrink-0" />
+						{hint}
+					</p>
+					<p className="pl-5 text-[11px] text-muted-foreground/80">
+						Código pequeno: coloque dentro do quadro, a uns 20–30 cm, com boa
+						luz. Perto demais a webcam perde o foco.
+					</p>
+				</div>
+				{zoomRange ? (
+					<label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+						Zoom
+						<input
+							type="range"
+							min={zoomRange.min}
+							max={zoomRange.max}
+							step={zoomRange.step}
+							value={zoom}
+							onChange={(event) => {
+								const value = Number(event.target.value);
+								setZoom(value);
+								trackRef.current
+									?.applyConstraints({
+										advanced: [{ zoom: value } as MediaTrackConstraintSet],
+									})
+									.catch(() => {});
+							}}
+							className="w-24"
+						/>
+					</label>
+				) : null}
 				{devices.length > 1 ? (
 					<select
 						aria-label="Câmera"

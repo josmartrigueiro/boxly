@@ -80,10 +80,17 @@ export function ProductDetailsSheet() {
 							: "Carregando produto…"}
 					</SheetDescription>
 					{product ? (
+						// Movimentar is the everyday action: it comes first. Editar sits
+						// apart on the far right so it isn't hit by mistake.
 						<div className="mt-4 flex items-center gap-2">
+							<Button size="sm" onClick={() => setMovementOpen(true)}>
+								<Plus className="size-3.5" />
+								Movimentar
+							</Button>
 							<Button
-								variant="outline"
+								variant="ghost"
 								size="sm"
+								className="ml-auto text-muted-foreground"
 								onClick={() =>
 									navigate({
 										to: "/inventory/$productId/edit",
@@ -92,11 +99,7 @@ export function ProductDetailsSheet() {
 								}
 							>
 								<Pencil className="size-3.5" />
-								Editar
-							</Button>
-							<Button size="sm" onClick={() => setMovementOpen(true)}>
-								<Plus className="size-3.5" />
-								Movimentar
+								Editar produto
 							</Button>
 						</div>
 					) : null}
