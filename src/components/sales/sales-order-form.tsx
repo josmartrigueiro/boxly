@@ -8,16 +8,24 @@ import {
 	Loader2,
 	MessageCircle,
 	Music2,
+	ScanBarcode,
 	ShoppingBasket,
 	Trash2,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-
+import {
+	type ScanFeedback,
+	WebcamScanner,
+} from "@/components/barcode/webcam-scanner";
 import { HeaderActionsPortal } from "@/components/header-actions-context";
 import { ProductImagePreview } from "@/components/products/product-image-preview";
+import {
+	SaleFinancialsFields,
+	SaleFinancialsSummary,
+	type SaleFinancialsValue,
+} from "@/components/sales/sale-financials";
 import { Button } from "@/components/ui/button";
-
 import { Checkbox } from "@/components/ui/checkbox";
 import { ComboboxSelect } from "@/components/ui/combobox";
 import { DateField } from "@/components/ui/date-field";
@@ -25,10 +33,14 @@ import { FieldRow, FieldRowDivider } from "@/components/ui/field-row";
 import { Input } from "@/components/ui/input";
 import { CurrencyField, NumberField } from "@/components/ui/number-field";
 import { Textarea } from "@/components/ui/textarea";
+import { useInvoiceTaxRate } from "@/hooks/use-invoice-tax-rate";
 import { useTiktokCommission } from "@/hooks/use-tiktok-commission";
 import { listProducts, productsQueryKey } from "@/lib/products";
+import { getSaleFinancials } from "@/lib/sales-financials";
 import { createSalesOrder, salesOrdersQueryKey } from "@/lib/sales-orders";
 import { cn } from "@/lib/utils";
+
+type Product = Awaited<ReturnType<typeof listProducts>>[number];
 
 type SalesChannel = "tiktok" | "whatsapp" | "instagram";
 type SalesDiscountType = "percentage" | "fixed";
@@ -54,6 +66,8 @@ type CartItem = {
 	sku: string;
 	availableStock: number;
 	photoUrl: string | null;
+	/** Product cost at the time it was added, for the profit preview. */
+	unitCost: number;
 	basePrice: number;
 	quantity: number;
 	unitPrice: number;
@@ -145,7 +159,37 @@ type SalesOrderFormProps = {
 export function SalesOrderForm({ onSuccess }: SalesOrderFormProps) {
 	const queryClient = useQueryClient();
 	const { commission } = useTiktokCommission();
+	const { taxRate } = useInvoiceTaxRate();
+
+	// Nota fiscal e taxas. Tax and fee start as estimates (configured rates
+	// × total) and stop following the total once edited by hand.
+	const emptyFinancials: SaleFinancialsValue = {
+		invoiceIssued: false,
+		invoiceNumber: "",
+		taxAmount: 0,
+		platformFeeAmount: 0,
+	};
+	const [financials, setFinancials] =
+		useState<SaleFinancialsValue>(emptyFinancials);
+	const [financialsTouched, setFinancialsTouched] = useState({
+		tax: false,
+		fee: false,
+	});
 	const [pickerValue, setPickerValue] = useState("");
+	const [scannerOpen, setScannerOpen] = useState(false);
+
+	// Remember whether the camera scanner was left on, so selling kits
+	// day to day doesn't need a click to turn it on every time.
+	useEffect(() => {
+		setScannerOpen(window.localStorage.getItem("boxly:scanner-open") === "1");
+	}, []);
+
+	function toggleScanner() {
+		setScannerOpen((open) => {
+			window.localStorage.setItem("boxly:scanner-open", open ? "0" : "1");
+			return !open;
+		});
+	}
 	const [removingIds, setRemovingIds] = useState<Set<string>>(new Set());
 
 	const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -210,6 +254,8 @@ export function SalesOrderForm({ onSuccess }: SalesOrderFormProps) {
 			}
 			setJustSucceeded(true);
 			form.reset();
+			setFinancials(emptyFinancials);
+			setFinancialsTouched({ tax: false, fee: false });
 			// Give the success pulse a moment to actually be seen before we
 			// navigate away (onSuccess typically redirects to /sales).
 			window.setTimeout(() => {
@@ -252,6 +298,10 @@ export function SalesOrderForm({ onSuccess }: SalesOrderFormProps) {
 					discountType: value.discountValue > 0 ? value.discountType : null,
 					discountValue: value.discountValue,
 					notes: value.notes,
+					invoiceIssued: financials.invoiceIssued,
+					invoiceNumber: financials.invoiceNumber,
+					taxAmount: financials.invoiceIssued ? financials.taxAmount : 0,
+					platformFeeAmount: financials.platformFeeAmount,
 					items: value.items.map((item) => ({
 						productId: item.productId,
 						productName: item.productName,
@@ -264,6 +314,57 @@ export function SalesOrderForm({ onSuccess }: SalesOrderFormProps) {
 	});
 
 	const channel = useStore(form.store, (state) => state.values.channel);
+	const saleTotal = useStore(form.store, (state) => {
+		const subtotal = state.values.items.reduce(
+			(sum, item) => sum + item.quantity * item.unitPrice,
+			0,
+		);
+		return (
+			subtotal -
+			getDiscountAmount(
+				subtotal,
+				state.values.discountType,
+				state.values.discountValue,
+			)
+		);
+	});
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-estimate when "emiti nota" is toggled (read via the state updater)
+	useEffect(() => {
+		setFinancials((prev) => {
+			const next = { ...prev };
+			if (!financialsTouched.tax) {
+				next.taxAmount = prev.invoiceIssued
+					? Math.round(saleTotal * taxRate) / 100
+					: 0;
+			}
+			if (!financialsTouched.fee) {
+				next.platformFeeAmount =
+					channel === "tiktok" ? Math.round(saleTotal * commission) / 100 : 0;
+			}
+			return next.taxAmount === prev.taxAmount &&
+				next.platformFeeAmount === prev.platformFeeAmount
+				? prev
+				: next;
+		});
+	}, [
+		saleTotal,
+		taxRate,
+		commission,
+		channel,
+		financials.invoiceIssued,
+		financialsTouched,
+	]);
+
+	function handleFinancialsChange(patch: Partial<SaleFinancialsValue>) {
+		if (patch.taxAmount !== undefined) {
+			setFinancialsTouched((prev) => ({ ...prev, tax: true }));
+		}
+		if (patch.platformFeeAmount !== undefined) {
+			setFinancialsTouched((prev) => ({ ...prev, fee: true }));
+		}
+		setFinancials((prev) => ({ ...prev, ...patch }));
+	}
 
 	function setItemChecked(productId: string, checked: boolean) {
 		form.setFieldValue(
@@ -279,6 +380,74 @@ export function SalesOrderForm({ onSuccess }: SalesOrderFormProps) {
 			"items",
 			form.state.values.items.map((item) => ({ ...item, checked })),
 		);
+	}
+
+	/**
+	 * Adds one unit of `product` to the cart, or bumps its quantity if it
+	 * is already there. `checked` marks the row as conferido (used by the
+	 * camera scanner, since the item was physically in hand).
+	 */
+	function addProductToCart(
+		product: Product,
+		{ checked = false }: { checked?: boolean } = {},
+	): ScanFeedback {
+		const currentItems = form.state.values.items;
+		const existingIndex = currentItems.findIndex(
+			(item) => item.productId === product.id,
+		);
+
+		if (existingIndex >= 0) {
+			const current = currentItems[existingIndex];
+			if (current.quantity >= current.availableStock) {
+				return {
+					kind: "error",
+					message: `Estoque máximo de ${product.name} já está na cesta (${current.availableStock}).`,
+				};
+			}
+			const quantity = current.quantity + 1;
+			form.setFieldValue(`items[${existingIndex}].quantity`, quantity);
+			setItemChecked(current.productId, checked);
+			triggerRowFlash(current.productId);
+			return { kind: "success", message: `${product.name} · ${quantity} un.` };
+		}
+
+		const basePrice = Number(product.salePrice);
+		form.pushFieldValue("items", {
+			productId: product.id,
+			productName: product.name,
+			sku: product.sku,
+			availableStock: product.quantity,
+			photoUrl: product.photoUrl,
+			unitCost: Number(product.unitCost),
+			basePrice,
+			quantity: 1,
+			unitPrice: suggestPrice(basePrice, form.state.values.channel, commission),
+			priceTouched: false,
+			checked,
+		});
+		triggerRowFlash(product.id);
+		return { kind: "success", message: `${product.name} · 1 un.` };
+	}
+
+	function handleScan(code: string): ScanFeedback {
+		const normalized = code.trim().toUpperCase();
+		// Accepts both our own code (SKU, from the printed label) and the
+		// factory barcode saved on the product.
+		const product = allProducts.find(
+			(item) =>
+				item.sku.toUpperCase() === normalized ||
+				(item.barcode !== null && item.barcode.toUpperCase() === normalized),
+		);
+		if (!product) {
+			return { kind: "error", message: `Código ${code} não encontrado.` };
+		}
+		if (product.status !== "active" || product.quantity <= 0) {
+			return {
+				kind: "error",
+				message: `${product.sku} · ${product.name} está sem estoque.`,
+			};
+		}
+		return addProductToCart(product, { checked: true });
 	}
 
 	useLayoutEffect(() => {
@@ -455,69 +624,49 @@ export function SalesOrderForm({ onSuccess }: SalesOrderFormProps) {
 								</div>
 								<div
 									ref={searchContainerRef}
-									className="w-full max-w-2xl flex-1"
+									className="flex w-full max-w-2xl flex-1 items-center gap-2"
 								>
-									<ComboboxSelect
-										placeholder="Buscar produto por nome ou SKU para adicionar..."
-										items={productOptions}
-										value={pickerValue}
-										onValueChange={(id) => {
-											if (!id) return;
-											const product = allProducts.find(
-												(item) => item.id === id,
-											);
-											if (!product) return;
-
-											const currentItems = form.state.values.items;
-											const existingIndex = currentItems.findIndex(
-												(item) => item.productId === id,
-											);
-
-											if (existingIndex >= 0) {
-												const current = currentItems[existingIndex];
-												if (current.quantity >= current.availableStock) {
-													toast.warning(
-														"Estoque máximo desse produto já está na cesta.",
-													);
-												} else {
-													form.setFieldValue(
-														`items[${existingIndex}].quantity`,
-														current.quantity + 1,
-													);
-													setItemChecked(current.productId, false);
-													triggerRowFlash(current.productId);
+									<Button
+										type="button"
+										variant={scannerOpen ? "default" : "outline"}
+										onClick={toggleScanner}
+										aria-pressed={scannerOpen}
+										className="shrink-0"
+									>
+										<ScanBarcode className="size-4" />
+										{scannerOpen ? "Fechar câmera" : "Ler pela câmera"}
+									</Button>
+									<div className="min-w-0 flex-1">
+										<ComboboxSelect
+											placeholder="Buscar produto por nome ou SKU para adicionar..."
+											items={productOptions}
+											value={pickerValue}
+											onValueChange={(id) => {
+												if (!id) return;
+												const product = allProducts.find(
+													(item) => item.id === id,
+												);
+												if (!product) return;
+												const result = addProductToCart(product);
+												if (result.kind === "error") {
+													toast.warning(result.message);
 												}
-											} else {
-												const basePrice = Number(product.salePrice);
-												itemsField.pushValue({
-													productId: product.id,
-													productName: product.name,
-													sku: product.sku,
-													availableStock: product.quantity,
-													photoUrl: product.photoUrl,
-													basePrice,
-													quantity: 1,
-													unitPrice: suggestPrice(
-														basePrice,
-														form.state.values.channel,
-														commission,
-													),
-													priceTouched: false,
-													checked: false,
-												});
-												triggerRowFlash(product.id);
-											}
-											setPickerValue("");
-											// Refocus the search so rapid-fire adds don't require the mouse.
-											window.setTimeout(() => {
-												searchContainerRef.current
-													?.querySelector("input")
-													?.focus();
-											}, 0);
-										}}
-									/>
+												setPickerValue("");
+												// Refocus the search so rapid-fire adds don't require the mouse.
+												window.setTimeout(() => {
+													searchContainerRef.current
+														?.querySelector("input")
+														?.focus();
+												}, 0);
+											}}
+										/>
+									</div>
 								</div>
 							</div>
+
+							{scannerOpen ? (
+								<WebcamScanner onScan={handleScan} className="max-w-xl" />
+							) : null}
 
 							{itemsField.state.value.length === 0 ? (
 								<div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/60 px-4 py-10 text-center">
@@ -753,6 +902,23 @@ export function SalesOrderForm({ onSuccess }: SalesOrderFormProps) {
 
 			<FieldRowDivider />
 
+			<SaleFinancialsFields
+				value={financials}
+				onChange={handleFinancialsChange}
+				showPlatformFee={
+					channel === "tiktok" || financials.platformFeeAmount > 0
+				}
+				taxDescription={
+					taxRate > 0
+						? `Marque se emitiu nota. O imposto é estimado em ${taxRate}% do total (Configurações) e pode ser ajustado aqui ou depois, na venda.`
+						: "Marque se emitiu nota e informe o imposto. Para preencher sozinho, defina a alíquota em Configurações. Dá para ajustar depois, na venda."
+				}
+				feeDescription={`Estimada em ${commission}% do total (comissão em Configurações). Corrija com o valor real do repasse aqui ou depois, na venda.`}
+				idPrefix="new-sale"
+			/>
+
+			<FieldRowDivider />
+
 			<form.Field name="notes">
 				{(field) => (
 					<FieldRow
@@ -815,6 +981,20 @@ export function SalesOrderForm({ onSuccess }: SalesOrderFormProps) {
 								</div>
 								<GrandTotalAmount total={total} />
 							</div>
+							{items.length > 0 ? (
+								<div className="col-span-3 flex justify-end">
+									<SaleFinancialsSummary
+										financials={getSaleFinancials({
+											totalValue: total,
+											taxAmount: financials.invoiceIssued
+												? financials.taxAmount
+												: 0,
+											platformFeeAmount: financials.platformFeeAmount,
+											items,
+										})}
+									/>
+								</div>
+							) : null}
 						</div>
 					);
 				}}

@@ -1,5 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertTriangle, type LucideIcon, ShoppingBag } from "lucide-react";
+import {
+	AlertTriangle,
+	FileText,
+	type LucideIcon,
+	ShoppingBag,
+} from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -8,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { NumberField } from "@/components/ui/number-field";
+import { useInvoiceTaxRate } from "@/hooks/use-invoice-tax-rate";
 import { useLowStockThreshold } from "@/hooks/use-low-stock-threshold";
 import { useTiktokCommission } from "@/hooks/use-tiktok-commission";
 
@@ -18,6 +24,7 @@ export const Route = createFileRoute("/_dashboard/settings")({
 function ConfiguracoesPage() {
 	const { threshold, setThreshold } = useLowStockThreshold();
 	const { commission, setCommission } = useTiktokCommission();
+	const { taxRate, setTaxRate } = useInvoiceTaxRate();
 
 	return (
 		<>
@@ -48,7 +55,7 @@ function ConfiguracoesPage() {
 						icon={ShoppingBag}
 						title="Canais de venda"
 						label="Comissão do TikTok Shop"
-						description="Usada para calcular o preço de venda no TikTok a partir do preço normal do produto (preço + essa comissão)."
+						description="Usada para calcular o preço de venda no TikTok (preço + essa comissão) e para estimar a taxa do TikTok em cada venda. A taxa pode ser corrigida depois, na venda, com o valor real do repasse."
 						suffix="%"
 						minValue={0}
 						step={0.1}
@@ -56,6 +63,23 @@ function ConfiguracoesPage() {
 						errorMessage="Informe um número válido, maior ou igual a zero."
 						onSave={(value) => {
 							setCommission(value);
+							toast.success("Configurações salvas!");
+						}}
+					/>
+
+					<SettingsCard
+						key={`tax-${taxRate}`}
+						icon={FileText}
+						title="Nota fiscal"
+						label="Imposto sobre a venda"
+						description="Porcentagem do total da venda que vai para impostos quando você emite nota fiscal (confirme a alíquota com seu contador). Preenche o imposto automaticamente na venda, e você pode ajustar o valor da nota depois."
+						suffix="%"
+						minValue={0}
+						step={0.01}
+						value={taxRate}
+						errorMessage="Informe um número válido, maior ou igual a zero."
+						onSave={(value) => {
+							setTaxRate(value);
 							toast.success("Configurações salvas!");
 						}}
 					/>

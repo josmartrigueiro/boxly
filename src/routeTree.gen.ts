@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as DashboardRouteImport } from './routes/_dashboard'
+import { Route as LabelsRouteImport } from './routes/labels'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as DashboardIndexRouteImport } from './routes/_dashboard/index'
 import { Route as DashboardSettingsRouteImport } from './routes/_dashboard/settings'
@@ -28,6 +29,11 @@ import { Route as DashboardPurchaseOrdersPurchaseOrderIdEditRouteImport } from '
 
 const DashboardRoute = DashboardRouteImport.update({
   id: '/_dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LabelsRoute = LabelsRouteImport.update({
+  id: '/labels',
+  path: '/labels',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -114,6 +120,7 @@ const DashboardPurchaseOrdersPurchaseOrderIdEditRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof DashboardIndexRoute
+  '/labels': typeof LabelsRoute
   '/sign-in': typeof SignInRoute
   '/settings': typeof DashboardSettingsRoute
   '/suppliers': typeof DashboardSuppliersRoute
@@ -130,6 +137,7 @@ export interface FileRoutesByFullPath {
   '/purchase-orders/$purchaseOrderId/edit': typeof DashboardPurchaseOrdersPurchaseOrderIdEditRoute
 }
 export interface FileRoutesByTo {
+  '/labels': typeof LabelsRoute
   '/sign-in': typeof SignInRoute
   '/settings': typeof DashboardSettingsRoute
   '/suppliers': typeof DashboardSuppliersRoute
@@ -149,6 +157,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_dashboard': typeof DashboardRouteWithChildren
+  '/labels': typeof LabelsRoute
   '/sign-in': typeof SignInRoute
   '/_dashboard/settings': typeof DashboardSettingsRoute
   '/_dashboard/suppliers': typeof DashboardSuppliersRoute
@@ -169,6 +178,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/labels'
     | '/sign-in'
     | '/settings'
     | '/suppliers'
@@ -185,6 +195,7 @@ export interface FileRouteTypes {
     | '/purchase-orders/$purchaseOrderId/edit'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/labels'
     | '/sign-in'
     | '/settings'
     | '/suppliers'
@@ -203,6 +214,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/_dashboard'
+    | '/labels'
     | '/sign-in'
     | '/_dashboard/settings'
     | '/_dashboard/suppliers'
@@ -222,6 +234,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRouteWithChildren
+  LabelsRoute: typeof LabelsRoute
   SignInRoute: typeof SignInRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
@@ -233,6 +246,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/labels': {
+      id: '/labels'
+      path: '/labels'
+      fullPath: '/labels'
+      preLoaderRoute: typeof LabelsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -395,6 +415,7 @@ const DashboardRouteWithChildren = DashboardRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRouteWithChildren,
+  LabelsRoute: LabelsRoute,
   SignInRoute: SignInRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }

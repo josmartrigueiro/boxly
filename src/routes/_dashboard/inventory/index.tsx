@@ -13,6 +13,7 @@ import { useLowStockThreshold } from "@/hooks/use-low-stock-threshold";
 import {
 	type InventorySearchInput,
 	inventoryQueryKey,
+	inventoryStockValues,
 	listInventory,
 } from "@/lib/products";
 
@@ -35,6 +36,7 @@ const inventorySearchSchema = z.object({
 	dir: z.enum(["asc", "desc"]).catch("desc").default("desc"),
 	product: z.string().uuid().optional().catch(undefined),
 	purchaseOrder: z.string().uuid().optional().catch(undefined),
+	stock: z.enum(inventoryStockValues).optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/_dashboard/inventory/")({
@@ -60,6 +62,7 @@ function EstoquePage() {
 			dir: search.dir,
 			lowStockThreshold: threshold,
 			purchaseOrder: search.purchaseOrder,
+			stock: search.stock,
 		}),
 		[
 			search.category,
@@ -69,6 +72,7 @@ function EstoquePage() {
 			search.purchaseOrder,
 			search.q,
 			search.sort,
+			search.stock,
 			threshold,
 		],
 	);

@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { db } from "#/db";
 import { purchaseOrders, suppliers } from "#/db/schema";
+import { requireAuth } from "#/lib/auth-middleware";
 import { unformatCnpj } from "#/lib/cnpj";
 import { DEFAULT_PRODUCT_CATEGORIES } from "#/lib/product-categories";
 
@@ -282,12 +283,14 @@ export function parseNfeXmlContent(xml: string): ParsedNfe {
 }
 
 export const parseNfeXml = createServerFn({ method: "POST" })
+	.middleware([requireAuth])
 	.inputValidator(z.object({ xml: z.string().min(1, "Arquivo vazio") }))
 	.handler(async ({ data }) => {
 		return parseNfeXmlContent(data.xml);
 	});
 
 export const findSupplierByCnpj = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
 	.inputValidator(z.object({ cnpj: z.string().min(1) }))
 	.handler(async ({ data }) => {
 		const cnpj = unformatCnpj(data.cnpj);
@@ -298,6 +301,7 @@ export const findSupplierByCnpj = createServerFn({ method: "GET" })
 	});
 
 export const checkNfeAlreadyImported = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
 	.inputValidator(z.object({ nfeKey: z.string().min(1) }))
 	.handler(async ({ data }) => {
 		const order = await db.query.purchaseOrders.findFirst({

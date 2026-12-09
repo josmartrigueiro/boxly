@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "#/db";
 import { purchaseOrderCharges, purchaseOrders } from "#/db/schema";
 import { auth } from "#/lib/auth";
+import { requireAuth } from "#/lib/auth-middleware";
 
 export const purchaseOrdersQueryKey = ["purchase-orders"] as const;
 export const purchaseOrderQueryKey = (id: string) =>
@@ -38,8 +39,9 @@ const createPurchaseOrderSchema = z.object({
 	nfeKey: z.string().optional(),
 });
 
-export const listPurchaseOrders = createServerFn({ method: "GET" }).handler(
-	async () => {
+export const listPurchaseOrders = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
+	.handler(async () => {
 		return db.query.purchaseOrders.findMany({
 			with: {
 				supplier: true,
@@ -53,10 +55,10 @@ export const listPurchaseOrders = createServerFn({ method: "GET" }).handler(
 			},
 			orderBy: [desc(purchaseOrders.orderDate)],
 		});
-	},
-);
+	});
 
 export const getPurchaseOrder = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
 	.inputValidator(z.object({ id: z.string().uuid() }))
 	.handler(async ({ data }) => {
 		const order = await db.query.purchaseOrders.findFirst({

@@ -1,6 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { MoreVertical, ShoppingCart, XCircle } from "lucide-react";
+import type { ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -23,7 +24,7 @@ import {
 } from "@/components/ui/table";
 import {
 	cancelSalesOrder,
-	listSalesOrders,
+	type listSalesOrders,
 	salesOrdersQueryKey,
 } from "@/lib/sales-orders";
 import { cn } from "@/lib/utils";
@@ -48,14 +49,36 @@ const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
 	timeZone: "UTC",
 });
 
+const timeFormatter = new Intl.DateTimeFormat("pt-BR", {
+	hour: "2-digit",
+	minute: "2-digit",
+});
+
+export type SalesOrderListItem = Awaited<
+	ReturnType<typeof listSalesOrders>
+>[number];
+
+type SalesOrdersTableProps = {
+	orders: SalesOrderListItem[];
+	isLoading: boolean;
+	/** Shows the time the sale was registered next to the date. */
+	showTime?: boolean;
+	emptyTitle?: string;
+	emptyDescription?: string;
+	emptyAction?: ReactNode;
+};
+
 const SKELETON_ROW_WIDTHS = ["w-28", "w-20", "w-32", "w-24", "w-28"];
 
-export function SalesOrdersTable() {
+export function SalesOrdersTable({
+	orders,
+	isLoading,
+	showTime = false,
+	emptyTitle = "Nenhuma venda registrada",
+	emptyDescription = "Monte a cesta com os produtos vendidos pra registrar uma venda e dar baixa no estoque automaticamente.",
+	emptyAction,
+}: SalesOrdersTableProps) {
 	const queryClient = useQueryClient();
-	const { data: orders = [], isLoading } = useQuery({
-		queryKey: salesOrdersQueryKey,
-		queryFn: () => listSalesOrders(),
-	});
 
 	const cancelMutation = useMutation({
 		mutationFn: cancelSalesOrder,
@@ -76,7 +99,7 @@ export function SalesOrdersTable() {
 						<ShoppingCart className="size-4 text-muted-foreground" />
 					</span>
 					<CardTitle className="text-sm font-medium text-muted-foreground">
-						Vendas registradas
+						Vendas do período
 						{isLoading ? (
 							<Skeleton className="ml-2 inline-block size-6 rounded-full align-middle" />
 						) : (
@@ -141,13 +164,11 @@ export function SalesOrdersTable() {
 					</div>
 				) : orders.length === 0 ? (
 					<div className="flex flex-col items-center justify-center px-4 py-16 text-center">
-						<h3 className="mb-2 text-lg font-semibold">
-							Nenhuma venda registrada
-						</h3>
+						<h3 className="mb-2 text-lg font-semibold">{emptyTitle}</h3>
 						<p className="max-w-md text-sm text-muted-foreground">
-							Monte a cesta com os produtos vendidos pra registrar uma venda e
-							dar baixa no estoque automaticamente.
+							{emptyDescription}
 						</p>
+						{emptyAction ? <div className="mt-4">{emptyAction}</div> : null}
 					</div>
 				) : (
 					<div className="overflow-hidden rounded-lg border border-border/60">
@@ -188,9 +209,33 @@ export function SalesOrdersTable() {
 										>
 											<TableCell className="font-mono text-sm text-muted-foreground">
 												{dateFormatter.format(new Date(order.orderDate))}
+												{showTime ? (
+													<span
+														className="ml-2 text-xs text-muted-foreground/70"
+														title="Hora em que a venda foi registrada"
+													>
+														{timeFormatter.format(new Date(order.createdAt))}
+													</span>
+												) : null}
 											</TableCell>
 											<TableCell>
-												<Badge variant={channel.variant}>{channel.label}</Badge>
+												<div className="flex items-center gap-1.5">
+													<Badge variant={channel.variant}>
+														{channel.label}
+													</Badge>
+													{order.invoiceIssued ? (
+														<Badge
+															variant="outline"
+															title={
+																order.invoiceNumber
+																	? `Nota fiscal nº ${order.invoiceNumber}`
+																	: "Nota fiscal emitida"
+															}
+														>
+															NF
+														</Badge>
+													) : null}
+												</div>
 											</TableCell>
 											<TableCell className="text-sm text-foreground">
 												{order.customerName || (

@@ -1,9 +1,10 @@
 import { useForm, useStore } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, X } from "lucide-react";
+import { ImagePlus, ScanBarcode, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { WebcamScanner } from "@/components/barcode/webcam-scanner";
 import { HeaderActionsPortal } from "@/components/header-actions-context";
 import { StockMovementForm } from "@/components/products/stock-movement-form";
 import { Button } from "@/components/ui/button";
@@ -104,6 +105,7 @@ export function ProductForm({ onSuccess, product }: ProductFormProps) {
 	const [salePriceTouched, setSalePriceTouched] = useState(mode === "edit");
 	const [restockProductId, setRestockProductId] = useState("");
 	const imageInputRef = useRef<HTMLInputElement>(null);
+	const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
 	const { commission } = useTiktokCommission();
 
 	const { data: purchaseOrders = [], isLoading: isLoadingOrders } = useQuery({
@@ -177,6 +179,7 @@ export function ProductForm({ onSuccess, product }: ProductFormProps) {
 		defaultValues: {
 			name: product?.name ?? "",
 			brand: product?.brand ?? "",
+			barcode: product?.barcode ?? "",
 			category: product?.category ?? "",
 			unitCost: defaultUnitCost,
 			salePrice: defaultSalePrice,
@@ -373,6 +376,97 @@ export function ProductForm({ onSuccess, product }: ProductFormProps) {
 						/>
 					</FieldRow>
 				)}
+			</form.Field>
+
+			<FieldRowDivider />
+
+			<form.Field
+				name="barcode"
+				validators={{
+					onChange: ({ value }) => {
+						const code = value.trim();
+						if (!code) return undefined;
+						const owner = existingProducts.find(
+							(item) =>
+								item.id !== product?.id &&
+								item.barcode?.toUpperCase() === code.toUpperCase(),
+						);
+						return owner
+							? `Esse código já está no produto ${owner.sku} · ${owner.name}.`
+							: undefined;
+					},
+				}}
+			>
+				{(field) => {
+					const hasError = !field.state.meta.isValid;
+					return (
+						<FieldRow
+							label="Código de barras de fábrica"
+							htmlFor={field.name}
+							description={`O código que já vem impresso na embalagem (EAN). Opcional: o código do Boxly${product ? ` (${product.sku})` : ""} continua existindo e serve para as etiquetas. Na venda, a câmera aceita os dois.`}
+							contentClassName="max-w-lg"
+						>
+							<div className="flex items-center gap-2">
+								<Input
+									id={field.name}
+									inputMode="numeric"
+									autoComplete="off"
+									placeholder="Ex: 7891234567890"
+									value={field.state.value}
+									onBlur={field.handleBlur}
+									onChange={(event) => field.handleChange(event.target.value)}
+									onKeyDown={(event) => {
+										// USB scanners type the code and press Enter: don't
+										// submit the whole form on that Enter.
+										if (event.key === "Enter") event.preventDefault();
+									}}
+									aria-invalid={hasError}
+									className="font-mono"
+								/>
+								<Button
+									type="button"
+									variant={barcodeScannerOpen ? "default" : "outline"}
+									onClick={() => setBarcodeScannerOpen((open) => !open)}
+									aria-pressed={barcodeScannerOpen}
+									className="shrink-0"
+								>
+									<ScanBarcode className="size-4" />
+									{barcodeScannerOpen ? "Fechar câmera" : "Ler pela câmera"}
+								</Button>
+							</div>
+							{hasError ? (
+								<FieldError
+									errors={field.state.meta.errors.map((message) => ({
+										message: String(message),
+									}))}
+								/>
+							) : null}
+							{barcodeScannerOpen ? (
+								<WebcamScanner
+									className="mt-3"
+									hint="Mostre o código de barras da embalagem para a câmera."
+									onScan={(code) => {
+										const owner = existingProducts.find(
+											(item) =>
+												item.id !== product?.id &&
+												(item.barcode?.toUpperCase() === code.toUpperCase() ||
+													item.sku.toUpperCase() === code.toUpperCase()),
+										);
+										if (owner) {
+											return {
+												kind: "error",
+												message: `Já usado em ${owner.sku} · ${owner.name}`,
+											};
+										}
+										field.handleChange(code);
+										window.setTimeout(() => setBarcodeScannerOpen(false), 700);
+										return { kind: "success", message: `Código ${code} lido` };
+									}}
+								/>
+							) : null}
+						</FieldRow>
+					);
+				}}
 			</form.Field>
 
 			<FieldRowDivider />

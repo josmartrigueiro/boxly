@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
 	AlertTriangle,
+	Barcode,
 	ClipboardList,
 	MoreVertical,
 	Package,
@@ -307,6 +308,17 @@ export function PurchaseOrdersTable() {
 														>
 															<Package />
 															Ver produtos do pedido
+														</DropdownMenuItem>
+														<DropdownMenuItem
+															render={
+																<Link
+																	to="/labels"
+																	search={{ purchaseOrder: order.id }}
+																/>
+															}
+														>
+															<Barcode />
+															Imprimir etiquetas
 														</DropdownMenuItem>
 													</DropdownMenuContent>
 												</DropdownMenu>

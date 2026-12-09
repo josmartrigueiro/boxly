@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "#/db";
 import { products, stockMovements } from "#/db/schema";
 import { auth } from "#/lib/auth";
+import { requireAuth } from "#/lib/auth-middleware";
 
 export const stockMovementsQueryKey = (productId: string) =>
 	["stock-movements", productId] as const;
@@ -27,6 +28,7 @@ const createStockMovementSchema = z.object({
 });
 
 export const listMovementsForProduct = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
 	.inputValidator(z.object({ productId: z.string().uuid() }))
 	.handler(async ({ data }) => {
 		return db.query.stockMovements.findMany({

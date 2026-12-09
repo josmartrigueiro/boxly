@@ -194,6 +194,8 @@ export const productStatusEnum = pgEnum("product_status", [
 export const products = pgTable("products", {
 	id: uuid("id").primaryKey().defaultRandom(),
 	sku: text("sku").notNull().unique(),
+	/** Código de barras de fábrica (EAN/UPC) impresso na embalagem, se houver. */
+	barcode: text("barcode").unique(),
 	name: text("name").notNull(),
 	brand: text("brand"),
 	category: text("category").notNull(),
@@ -259,6 +261,17 @@ export const salesOrders = pgTable("sales_orders", {
 		.notNull()
 		.default("0"),
 	totalValue: numeric("total_value", { precision: 10, scale: 2 }).notNull(),
+	/** Se foi emitida nota fiscal para esta venda. */
+	invoiceIssued: boolean("invoice_issued").notNull().default(false),
+	invoiceNumber: text("invoice_number"),
+	/** Impostos da nota fiscal, em reais. */
+	taxAmount: numeric("tax_amount", { precision: 10, scale: 2 })
+		.notNull()
+		.default("0"),
+	/** Comissão/taxas descontadas pela plataforma (ex.: TikTok Shop), em reais. */
+	platformFeeAmount: numeric("platform_fee_amount", { precision: 10, scale: 2 })
+		.notNull()
+		.default("0"),
 	status: salesOrderStatusEnum("status").notNull().default("completed"),
 	notes: text("notes"),
 	createdById: text("created_by_id").references(() => user.id, {
@@ -282,6 +295,8 @@ export const salesOrderItems = pgTable("sales_order_items", {
 	productName: text("product_name").notNull(),
 	quantity: integer("quantity").notNull(),
 	unitPrice: numeric("unit_price", { precision: 10, scale: 2 }).notNull(),
+	/** Custo unitário do produto no momento da venda, para calcular o lucro. */
+	unitCost: numeric("unit_cost", { precision: 12, scale: 6 }),
 	createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

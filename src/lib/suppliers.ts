@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "#/db";
 import { suppliers } from "#/db/schema";
 import { auth } from "#/lib/auth";
+import { requireAuth } from "#/lib/auth-middleware";
 import { isValidCnpj, unformatCnpj } from "#/lib/cnpj";
 
 export const suppliersQueryKey = ["suppliers"] as const;
@@ -22,13 +23,13 @@ const createSupplierSchema = z.object({
 	notes: z.string().optional(),
 });
 
-export const listSuppliers = createServerFn({ method: "GET" }).handler(
-	async () => {
+export const listSuppliers = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
+	.handler(async () => {
 		return db.query.suppliers.findMany({
 			orderBy: [asc(suppliers.name)],
 		});
-	},
-);
+	});
 
 export const createSupplier = createServerFn({ method: "POST" })
 	.inputValidator(createSupplierSchema)

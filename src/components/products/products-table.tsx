@@ -46,7 +46,12 @@ import {
 	TableRow,
 } from "@/components/ui/table";
 import { useTiktokCommission } from "@/hooks/use-tiktok-commission";
-import { getMargin, type listInventory } from "@/lib/products";
+import {
+	getMargin,
+	type InventoryStockFilter,
+	type listInventory,
+	resolveStockFilter,
+} from "@/lib/products";
 import { cn } from "@/lib/utils";
 
 type SortColumn =
@@ -125,7 +130,7 @@ export function ProductsTable({
 	isLoading,
 	isRefreshing,
 }: ProductsTableProps) {
-	const { q, category, page, pageSize, sort, dir, purchaseOrder } =
+	const { q, category, page, pageSize, sort, dir, purchaseOrder, stock } =
 		routeApi.useSearch();
 	const navigate = routeApi.useNavigate();
 	const { commission } = useTiktokCommission();
@@ -184,7 +189,25 @@ export function ProductsTable({
 		q.trim() !== "" ||
 		category !== "all" ||
 		!isDefaultSort ||
-		Boolean(purchaseOrder);
+		Boolean(purchaseOrder) ||
+		Boolean(stock);
+	const activeStock =
+		inventory?.stockFilter ?? resolveStockFilter({ stock, q, purchaseOrder });
+	const metrics = inventory?.metrics;
+	const stockTabs: Array<{
+		value: InventoryStockFilter;
+		label: string;
+		count?: number;
+	}> = [
+		{
+			value: "in_stock",
+			label: "Em estoque",
+			count: metrics ? metrics.total - metrics.out : undefined,
+		},
+		{ value: "low", label: "Estoque baixo", count: metrics?.low },
+		{ value: "out", label: "Esgotados", count: metrics?.out },
+		{ value: "all", label: "Todos", count: metrics?.total },
+	];
 	const purchaseOrderFilter = inventory?.purchaseOrderFilter ?? null;
 
 	const products = inventory?.items ?? [];
@@ -199,6 +222,13 @@ export function ProductsTable({
 	function handleCategoryChange(value: string) {
 		navigate({
 			search: (prev) => ({ ...prev, category: value, page: 1 }),
+			replace: true,
+		});
+	}
+
+	function handleStockChange(value: InventoryStockFilter) {
+		navigate({
+			search: (prev) => ({ ...prev, stock: value, page: 1 }),
 			replace: true,
 		});
 	}
@@ -241,6 +271,7 @@ export function ProductsTable({
 				pageSize,
 				product: undefined,
 				purchaseOrder: undefined,
+				stock: undefined,
 			},
 			replace: true,
 		});
@@ -370,6 +401,28 @@ export function ProductsTable({
 							className="w-[240px] pl-8"
 						/>
 					</div>
+					<Select
+						value={activeStock}
+						onValueChange={(value) =>
+							handleStockChange(value as InventoryStockFilter)
+						}
+					>
+						<SelectTrigger
+							aria-label="Filtrar por estoque"
+							className="w-[170px]"
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{stockTabs.map((tab) => (
+								<SelectItem key={tab.value} value={tab.value}>
+									{tab.count !== undefined
+										? `${tab.label} (${tab.count})`
+										: tab.label}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
 					<Select
 						value={category}
 						onValueChange={(value) => handleCategoryChange(value as string)}

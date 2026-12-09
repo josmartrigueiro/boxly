@@ -7,9 +7,12 @@ import {
 	count,
 	desc,
 	eq,
+	gt,
 	ilike,
 	inArray,
 	like,
+	lte,
+	ne,
 	or,
 	sql,
 } from "drizzle-orm";
@@ -23,6 +26,7 @@ import {
 	suppliers,
 } from "#/db/schema";
 import { auth } from "#/lib/auth";
+import { requireAuth } from "#/lib/auth-middleware";
 import { createStockMovement } from "#/lib/stock-movements";
 
 export const productsQueryKey = ["products"] as const;
@@ -37,6 +41,24 @@ const inventorySortValues = [
 	"tangerinas",
 ] as const;
 
+export const inventoryStockValues = ["in_stock", "low", "out", "all"] as const;
+export type InventoryStockFilter = (typeof inventoryStockValues)[number];
+
+/**
+ * Sem escolha explícita, o estoque mostra só o que tem quantidade: os
+ * esgotados continuam cadastrados (e no histórico), só saem da frente.
+ * Buscando por nome/código ou vendo os produtos de um pedido, mostra tudo,
+ * para nada "sumir" de uma busca.
+ */
+export function resolveStockFilter(input: {
+	stock?: InventoryStockFilter;
+	q: string;
+	purchaseOrder?: string;
+}): InventoryStockFilter {
+	if (input.stock) return input.stock;
+	return input.q.trim() || input.purchaseOrder ? "all" : "in_stock";
+}
+
 export const inventorySearchInputSchema = z.object({
 	q: z.string().max(120).catch("").default(""),
 	category: z.string().catch("all").default("all"),
@@ -46,6 +68,7 @@ export const inventorySearchInputSchema = z.object({
 	dir: z.enum(["asc", "desc"]).catch("desc").default("desc"),
 	lowStockThreshold: z.coerce.number().int().min(1).catch(5).default(5),
 	purchaseOrder: z.string().uuid().optional().catch(undefined),
+	stock: z.enum(inventoryStockValues).optional().catch(undefined),
 });
 
 export type InventorySearchInput = z.infer<typeof inventorySearchInputSchema>;
@@ -152,6 +175,13 @@ const createProductSchema = z.object({
 	name: z.string().min(1, "Informe o nome do produto"),
 	brand: z.string().optional(),
 	category: z.string().min(1, "Informe a categoria/linha"),
+	barcode: z
+		.string()
+		.trim()
+		.max(64, "Código de barras muito longo")
+		.regex(/^[0-9A-Za-z\-.]*$/, "Use só números e letras no código de barras")
+		.optional()
+		.or(z.literal("")),
 	unitCost: z.coerce.number().min(0.01, "Informe o custo unitário"),
 	salePrice: z.coerce.number().min(0.01, "Informe o preço de venda"),
 	tangerinas: z.coerce
@@ -169,29 +199,40 @@ const createProductSchema = z.object({
 	notes: z.string().optional(),
 });
 
-export const listProducts = createServerFn({ method: "GET" }).handler(
-	async () => {
+export const listProducts = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
+	.handler(async () => {
 		return db.query.products.findMany({
 			with: { purchaseOrder: { with: { supplier: true } } },
 			orderBy: [desc(products.createdAt)],
 		});
-	},
-);
+	});
 
 /**
  * Consulta a listagem do estoque já filtrada e paginada no banco. Isso evita
  * transferir o catálogo inteiro a cada busca, ordenação ou troca de página.
  */
 export const listInventory = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
 	.inputValidator(inventorySearchInputSchema)
 	.handler(({ data }) =>
 		Sentry.startSpan({ name: "Listar estoque" }, async () => {
 			const term = data.q.trim();
+			const stockFilter = resolveStockFilter(data);
 			const conditions = [
+				stockFilter === "in_stock" ? gt(products.quantity, 0) : undefined,
+				stockFilter === "low"
+					? and(
+							gt(products.quantity, 0),
+							lte(products.quantity, data.lowStockThreshold),
+						)
+					: undefined,
+				stockFilter === "out" ? lte(products.quantity, 0) : undefined,
 				term
 					? or(
 							ilike(products.name, `%${term}%`),
 							ilike(products.sku, `%${term}%`),
+							eq(products.barcode, term),
 						)
 					: undefined,
 				data.category !== "all"
@@ -305,6 +346,7 @@ export const listInventory = createServerFn({ method: "GET" })
 							: null,
 				})),
 				total: Number(totalRows[0]?.value ?? 0),
+				stockFilter,
 				categories: categoryRows.map((row) => row.category),
 				metrics: {
 					total: Number(totals[0]?.total ?? 0),
@@ -324,6 +366,7 @@ export const listInventory = createServerFn({ method: "GET" })
 	);
 
 export const getProduct = createServerFn({ method: "GET" })
+	.middleware([requireAuth])
 	.inputValidator(z.object({ id: z.string().uuid() }))
 	.handler(async ({ data }) => {
 		const product = await db.query.products.findFirst({
@@ -341,6 +384,13 @@ const updateProductSchema = z.object({
 	name: z.string().min(1, "Informe o nome do produto"),
 	brand: z.string().optional(),
 	category: z.string().min(1, "Informe a categoria/linha"),
+	barcode: z
+		.string()
+		.trim()
+		.max(64, "Código de barras muito longo")
+		.regex(/^[0-9A-Za-z\-.]*$/, "Use só números e letras no código de barras")
+		.optional()
+		.or(z.literal("")),
 	unitCost: z.coerce.number().min(0.01, "Informe o custo unitário"),
 	salePrice: z.coerce.number().min(0.01, "Informe o preço de venda"),
 	tangerinas: z.coerce
@@ -357,6 +407,24 @@ const updateProductSchema = z.object({
 	notes: z.string().optional(),
 });
 
+/**
+ * Garante que o código de barras de fábrica não está em outro produto, para
+ * a leitura na venda nunca dar baixa no item errado.
+ */
+async function assertBarcodeAvailable(barcode: string, excludeId?: string) {
+	const existing = await db.query.products.findFirst({
+		where: excludeId
+			? and(eq(products.barcode, barcode), ne(products.id, excludeId))
+			: eq(products.barcode, barcode),
+		columns: { sku: true, name: true },
+	});
+	if (existing) {
+		throw new Error(
+			`Esse código de barras já está no produto ${existing.sku} · ${existing.name}.`,
+		);
+	}
+}
+
 export const updateProduct = createServerFn({ method: "POST" })
 	.inputValidator(updateProductSchema)
 	.handler(({ data }) =>
@@ -367,9 +435,13 @@ export const updateProduct = createServerFn({ method: "POST" })
 				throw new Error("Unauthorized");
 			}
 
+			const barcode = data.barcode || null;
+			if (barcode) await assertBarcodeAvailable(barcode, data.id);
+
 			const [product] = await db
 				.update(products)
 				.set({
+					barcode,
 					name: data.name,
 					brand: data.brand || null,
 					category: data.category,
@@ -403,6 +475,9 @@ export const createProduct = createServerFn({ method: "POST" })
 				throw new Error("Unauthorized");
 			}
 
+			const barcode = data.barcode || null;
+			if (barcode) await assertBarcodeAvailable(barcode);
+
 			let product: typeof products.$inferSelect | undefined;
 			let lastError: unknown;
 
@@ -413,6 +488,7 @@ export const createProduct = createServerFn({ method: "POST" })
 						.insert(products)
 						.values({
 							sku,
+							barcode,
 							name: data.name,
 							brand: data.brand || null,
 							category: data.category,
